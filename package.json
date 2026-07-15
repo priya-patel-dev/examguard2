@@ -1,0 +1,23 @@
+{
+  "name": "examguard",
+  "version": "2.0.0",
+  "description": "ExamGuard — Classroom coding test with live offline transcription",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "com.examguard.app",
+    "productName": "ExamGuard",
+    "win": { "target": "nsis" },
+    "files": ["src/**/*", "data/**/*", "assets/**/*", "models/**/*"]
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "dependencies": {
+    "@fugood/whisper.node": "^1.0.17"
+  }
+}

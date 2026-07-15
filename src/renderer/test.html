@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>ExamGuard — Test</title>
+<link rel="stylesheet" href="styles.css"></head>
+<body><div id="root">
+<div class="test-root">
+
+  <div class="test-bar">
+    <div class="brand"><span class="brand-dot"></span>ExamGuard</div>
+    <div class="timer" id="timerEl">--:--</div>
+    <div class="rec-ind">
+      <span class="rec-dot"></span>
+      <span id="recLabel">Starting…</span>
+    </div>
+  </div>
+
+  <div class="test-cols">
+    <div class="prob-col">
+      <h2 id="probTitle">Loading…</h2>
+      <div class="prob-stmt" id="probStmt"></div>
+    </div>
+    <div class="editor-col">
+      <div class="editor-top">
+        <span>C++ · main.cpp</span>
+        <span id="warnBadge" style="color:var(--faint)">0 warnings</span>
+      </div>
+      <textarea id="code-area" spellcheck="false"></textarea>
+      <div class="submit-row">
+        <button class="btn btn-ghost" id="submitBtn">Submit test</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="live-bar">
+    <div class="live-head">
+      <span>Live transcript — sent to your teacher</span>
+      <span id="diagEl" style="color:var(--faint)">starting…</span>
+    </div>
+    <div class="live-body" id="liveBody">
+      <span class="empty">Nothing captured yet — speak normally.</span>
+    </div>
+  </div>
+
+</div></div>
+
+<!-- Warning overlay -->
+<div class="ov ov-warn" id="warnOv" style="display:none">
+  <div class="icon">⚠️</div>
+  <h2>Tab Switch Detected</h2>
+  <p>This is your one and only warning. Switch away again and your test auto-submits immediately.</p>
+  <button class="btn btn-primary" style="width:220px;margin-top:22px" id="ackBtn">I understand — continue</button>
+</div>
+
+<!-- Lock overlay -->
+<div class="ov ov-lock" id="lockOv" style="display:none">
+  <div class="icon">🔒</div>
+  <h2>Test Locked</h2>
+  <p>You switched windows a second time. Your test has been auto-submitted and flagged for your teacher's review.</p>
+  <button class="btn btn-ghost" style="margin-top:22px" id="lockExitBtn">Return to login</button>
+</div>
+
+<script>
+'use strict';
+
+// ── Session identity ────────────────────────────────────────────────────────
+const sName  = sessionStorage.getItem('sName') || 'Unknown';
+const sRoll  = sessionStorage.getItem('sRoll') || 'N/A';
+const pid    = sessionStorage.getItem('pid') || '';
+const sid    = 'ses_' + Date.now();  // unique session ID for this test attempt
+
+// ── State ───────────────────────────────────────────────────────────────────
+let problem     = null;
+let secsLeft    = 0;
+let timerHandle = null;
+let violations  = 0;
+let isLocked    = false;
+let submitted   = false;
+
+const transcriptLines = [];   // { time, text } — final lines for submission
+const violationLog    = [];
+
+// ── DOM refs ─────────────────────────────────────────────────────────────────
+const timerEl   = document.getElementById('timerEl');
+const recLabel  = document.getElementById('recLabel');
+const diagEl    = document.getElementById('diagEl');
+const liveBody  = document.getElementById('liveBody');
+const warnBadge = document.getElementById('warnBadge');
+
+function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+function diag(t){ diagEl.textContent = t; }
+function now(){ return new Date().toLocaleTimeString(); }
+
+// ── Timer ────────────────────────────────────────────────────────────────────
+function startTimer(){
+  function tick(){
+    const m = String(Math.floor(Math.max(secsLeft,0)/60)).padStart(2,'0');
+    const s = String(Math.max(secsLeft,0)%60).padStart(2,'0');
+    timerEl.textContent = `${m}:${s}`;
+    timerEl.classList.toggle('low', secsLeft <= 60);
+    if (secsLeft-- <= 0){ clearInterval(timerHandle); finalise(true); }
+  }
+  tick();
+  timerHandle = setInterval(tick, 1000);
+}
+
+// ── Violations ───────────────────────────────────────────────────────────────
+function addViolation(type){
+  if (isLocked || submitted) return;
+  violations++;
+  violationLog.push({ time: now(), type });
+  warnBadge.textContent = violations + (violations===1?' warning':' warnings');
+  warnBadge.style.color = 'var(--amber)';
+  if (violations === 1){
+    document.getElementById('warnOv').style.display = 'flex';
+    window.api.kioskFocus();
+  } else {
+    isLocked = true;
+    document.getElementById('lockOv').style.display = 'flex';
+    window.api.kioskFocus();
+    finalise(false);
+  }
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden && !isLocked && !submitted) addViolation('tab/window switch'); });
+window.addEventListener('blur', ()=>{ if(!isLocked && !submitted) addViolation('lost window focus'); });
+document.getElementById('ackBtn').onclick    = ()=>{ document.getElementById('warnOv').style.display='none'; window.api.kioskFocus(); };
+document.getElementById('lockExitBtn').onclick = async ()=>{ await window.api.kioskExit(); sessionStorage.clear(); await window.api.goto('login.html'); };
+
+// ── Live transcript display ───────────────────────────────────────────────────
+// The main process pushes 'transcript:line' events as whisper produces results.
+// partials (onNewSegments) update the display but don't add to the saved log.
+// The final result at the end of each whisper pass does get saved.
+let currentPartial = '';
+
+window.api.onTranscriptLine(({ text, partial, timestamp, sid: incomingSid }) => {
+  if (incomingSid !== sid) return;  // ignore events from other sessions
+  if (partial){
+    currentPartial = text;
+  } else {
+    // Final result for this pass — add to saved transcript
+    currentPartial = '';
+    if (text && text.length > 0){
+      // Replace the last entry if it's from the same ongoing speech
+      if (transcriptLines.length > 0){
+        transcriptLines[transcriptLines.length-1] = { time: timestamp, text };
+      } else {
+        transcriptLines.push({ time: timestamp, text });
+      }
+    }
+  }
+  renderLive();
+});
+
+function renderLive(){
+  if (transcriptLines.length === 0 && !currentPartial){
+    liveBody.innerHTML = '<span class="empty">Nothing captured yet — speak normally.</span>';
+    return;
+  }
+  const savedHtml = transcriptLines.map(t=>
+    `<div class="t-line"><span class="ts">${esc(t.time)}</span>${esc(t.text)}</div>`
+  ).join('');
+  const partialHtml = currentPartial
+    ? `<div class="partial">${esc(currentPartial)}</div>` : '';
+  liveBody.innerHTML = savedHtml + partialHtml;
+  liveBody.scrollTop = liveBody.scrollHeight;
+}
+
+// ── Audio pipeline ────────────────────────────────────────────────────────────
+// We record mic audio in the renderer using an AudioWorklet.
+// The worklet resamples from the system rate (usually 48000Hz on Windows)
+// to 16000Hz (what whisper needs) and sends 2-second Int16 PCM chunks.
+// The renderer forwards those chunks to the main process via IPC.
+// The main process accumulates chunks and runs whisper every 8 seconds,
+// streaming partial results back via onNewSegments.
+
+let audioCtx   = null;
+let worklet    = null;
+let micStream  = null;
+let modelReady = false;
+
+async function setupAudio(){
+  // Check model status
+  const modelInfo = await window.api.checkModel();
+  modelReady = modelInfo.ready;
+
+  if (!modelInfo.exists){
+    recLabel.textContent = 'No model';
+    diag('ggml model not found in models/ folder');
+    return;
+  }
+  if (!modelInfo.ready){
+    recLabel.textContent = 'Model loading…';
+    diag('waiting for model to finish loading…');
+    // Poll until model is ready (it loads in background at app start)
+    await new Promise(resolve => {
+      const poll = setInterval(async ()=>{
+        const info = await window.api.checkModel();
+        if (info.ready || info.error){
+          clearInterval(poll);
+          modelReady = info.ready;
+          resolve();
+        }
+      }, 1000);
+    });
+  }
+
+  if (!modelReady){
+    recLabel.textContent = 'Model error';
+    diag('model failed to load — check terminal');
+    return;
+  }
+
+  // Request mic
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true }
+    });
+  } catch(e){
+    recLabel.textContent = 'Mic denied';
+    diag('microphone access denied: ' + e.message);
+    return;
+  }
+
+  // Set up AudioWorklet
+  // IMPORTANT: create AudioContext with NO sampleRate argument.
+  // Windows ignores any requested rate and uses its system rate (48000Hz).
+  // The worklet detects this via the built-in `sampleRate` global and
+  // resamples to 16kHz itself.
+  try {
+    audioCtx = new AudioContext();
+    console.log('[TEST] AudioContext.sampleRate =', audioCtx.sampleRate);
+
+    await audioCtx.audioWorklet.addModule('pcm-worklet.js');
+    worklet = new AudioWorkletNode(audioCtx, 'pcm-processor');
+
+    const src = audioCtx.createMediaStreamSource(micStream);
+    src.connect(worklet);
+    // Do NOT connect worklet to destination — no mic loopback to speakers
+
+    worklet.port.onmessage = async (e) => {
+      const { buf, hasVoice, rms, srcRate } = e.data;
+      console.log(`[TEST] chunk: srcRate=${srcRate} rms=${rms.toFixed(4)} hasVoice=${hasVoice} bytes=${buf.byteLength}`);
+
+      if (!hasVoice){
+        diag('listening… (silence)');
+        return;
+      }
+      diag('processing…');
+      const result = await window.api.sendAudioChunk(sid, buf);
+      if (result && result.error){
+        diag('error: ' + result.error);
+      } else {
+        diag('listening…');
+      }
+    };
+
+    // Start the transcription session in main process
+    await window.api.startSession(sid);
+    recLabel.textContent = 'Recording';
+    diag('listening…');
+
+  } catch(e){
+    console.error('[TEST] Audio setup failed:', e);
+    recLabel.textContent = 'Audio error';
+    diag('audio setup error: ' + e.message);
+  }
+}
+
+async function stopAudio(){
+  window.api.offTranscriptLine();
+  if (worklet){ try{ worklet.disconnect(); }catch(e){} }
+  if (audioCtx){ try{ await audioCtx.close(); }catch(e){} }
+  if (micStream){ micStream.getTracks().forEach(t=>t.stop()); }
+}
+
+// ── Submission ───────────────────────────────────────────────────────────────
+document.getElementById('submitBtn').onclick = ()=> finalise(false);
+
+let finalising = false;
+async function finalise(timedOut){
+  if (submitted || finalising) return;
+  finalising = true;
+  submitted  = true;
+  clearInterval(timerHandle);
+
+  diag('finalising…');
+  recLabel.textContent = 'Saving…';
+
+  await stopAudio();
+
+  // End session — main process does one final high-accuracy transcription pass
+  let finalTranscript = transcriptLines;
+  try {
+    const endResult = await window.api.endSession(sid);
+    if (endResult.ok && endResult.transcript && endResult.transcript.length > 0){
+      finalTranscript = endResult.transcript;
+    }
+  } catch(e){
+    console.warn('[TEST] endSession error:', e);
+  }
+
+  // Always re-check model status fresh at submission time
+  // so the teacher dashboard shows the correct flag
+  let finalModelReady = modelReady;
+  try {
+    const freshCheck = await window.api.checkModel();
+    finalModelReady = freshCheck.ready;
+  } catch(e) {}
+
+  await window.api.addSubmission({
+    studentName:  sName,
+    studentRoll:  sRoll,
+    problemId:    pid,
+    problemTitle: problem ? problem.title : 'Unknown',
+    code:         document.getElementById('code-area').value,
+    transcript:   finalTranscript,
+    violationLog,
+    status:       isLocked ? 'locked' : 'completed',
+    timedOut,
+    modelReady:   finalModelReady,
+  });
+
+  if (!isLocked){
+    await window.api.kioskExit();
+    sessionStorage.clear();
+    await window.api.goto('login.html');
+  }
+}
+
+// ── Boot ─────────────────────────────────────────────────────────────────────
+(async function init(){
+  const problems = await window.api.getProblems();
+  problem = problems.find(p=>p.id===pid);
+  if (!problem){ document.getElementById('probTitle').textContent='Problem not found'; return; }
+
+  document.getElementById('probTitle').textContent = problem.title;
+  document.getElementById('probStmt').textContent  = problem.statement;
+  document.getElementById('code-area').value        = problem.starterCode || '';
+
+  secsLeft = (problem.timeLimitMinutes || 30) * 60;
+  startTimer();
+  await window.api.kioskEnter();
+  await setupAudio();
+})();
+
+// Block exit shortcuts
+window.addEventListener('keydown', e=>{
+  if (submitted) return;
+  if ((e.altKey&&e.key==='Tab')||e.key==='F11'||e.key==='Escape'||(e.ctrlKey&&e.key.toLowerCase()==='w'))
+    e.preventDefault();
+});
+</script></body></html>

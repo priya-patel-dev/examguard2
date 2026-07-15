@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>ExamGuard — Problems</title>
+<link rel="stylesheet" href="styles.css"></head>
+<body><div id="root">
+<div class="topbar">
+  <div class="brand"><span class="brand-dot"></span>ExamGuard</div>
+  <span id="whoTag" class="chip"></span>
+</div>
+<div class="content" style="padding-top:30px">
+  <h2>Assigned Problems</h2>
+  <p class="hint">Select a problem to begin your test. The screen will lock and your microphone will be recorded.</p>
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px 18px;margin-bottom:24px;font-size:13px;color:var(--dim);line-height:1.7;max-width:640px;">
+    <strong style="color:var(--text)">Rules:</strong> Switching tabs or windows once shows a warning.
+    Switching a second time auto-submits and locks your test permanently.
+    Your voice is recorded and transcribed live — the teacher sees everything you say.
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+</div><script>
+document.getElementById('whoTag').textContent = (sessionStorage.getItem('sName')||'') + ' · ' + (sessionStorage.getItem('sRoll')||'');
+function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+(async()=>{
+  const problems = await window.api.getProblems();
+  const grid = document.getElementById('grid');
+  problems.forEach(p=>{
+    const c = document.createElement('div');
+    c.className='pcard';
+    c.innerHTML=`<div class="pcard-top"><h3>${esc(p.title)}</h3><span class="tag ${p.difficulty}">${p.difficulty}</span></div>
+      <p>${esc(p.statement).slice(0,130)}…</p>
+      <div class="meta" style="margin-bottom:12px">⏱ ${p.timeLimitMinutes} minutes</div>
+      <button class="btn btn-ghost" style="width:100%">Start test →</button>`;
+    c.querySelector('button').onclick=()=>{ sessionStorage.setItem('pid',p.id); window.api.goto('test.html'); };
+    grid.appendChild(c);
+  });
+})();
+</script></body></html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>ExamGuard</title>
+<link rel="stylesheet" href="styles.css"></head>
+<body><div id="root">
+<div class="topbar">
+  <div class="brand"><span class="brand-dot"></span>ExamGuard</div>
+  <span class="chip">Classroom Test Platform</span>
+</div>
+<div class="center"><div class="card">
+  <h1>Welcome</h1>
+  <p class="sub">Sign in to continue.</p>
+  <div class="seg">
+    <button id="btnS" class="on">Student</button>
+    <button id="btnT">Teacher</button>
+  </div>
+  <div id="sFields">
+    <label>Full name</label>
+    <input id="sName" type="text" placeholder="As it appears on your submission">
+    <label>Roll number / ID</label>
+    <input id="sRoll" type="text" placeholder="e.g. CS21B045">
+  </div>
+  <div id="tFields" style="display:none">
+    <label>Access code</label>
+    <input id="tPass" type="password" placeholder="Default: admin123">
+  </div>
+  <button class="btn btn-primary" id="goBtn">Continue →</button>
+  <div class="err" id="errMsg"></div>
+</div></div>
+</div><script>
+let role = 'student';
+const btnS = document.getElementById('btnS');
+const btnT = document.getElementById('btnT');
+btnS.onclick = () => { role='student'; btnS.classList.add('on'); btnT.classList.remove('on'); document.getElementById('sFields').style.display=''; document.getElementById('tFields').style.display='none'; };
+btnT.onclick = () => { role='teacher'; btnT.classList.add('on'); btnS.classList.remove('on'); document.getElementById('tFields').style.display=''; document.getElementById('sFields').style.display='none'; };
+document.getElementById('goBtn').onclick = async () => {
+  const err = document.getElementById('errMsg');
+  err.textContent = '';
+  if (role === 'student') {
+    const name = document.getElementById('sName').value.trim();
+    const roll = document.getElementById('sRoll').value.trim();
+    if (!name || !roll) { err.textContent = 'Please enter your name and roll number.'; return; }
+    sessionStorage.setItem('sName', name);
+    sessionStorage.setItem('sRoll', roll);
+    await window.api.goto('problems.html');
+  } else {
+    if (document.getElementById('tPass').value !== 'admin123') { err.textContent = 'Incorrect access code.'; return; }
+    await window.api.goto('teacher.html');
+  }
+};
+</script></body></html>

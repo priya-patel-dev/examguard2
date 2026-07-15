@@ -1,0 +1,6 @@
+Download ggml-small.bin (~466MB) from:
+https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+
+Place it here so the path is:  models/ggml-small.bin
+
+The app also accepts ggml-base.bin or ggml-base.en.bin as fallbacks.

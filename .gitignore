@@ -1,0 +1,8 @@
+node_modules/
+models/*.bin
+data/*.json
+dist/
+.env
+.DS_Store
+.system_generated/
+*.log
